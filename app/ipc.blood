@@ -233,6 +233,7 @@ pub fn spawn_daemon(home: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     }
     cands.push("/Applications/BloodTorrent.app/Contents/MacOS/bloodtorrent-cli")
     cands.push("/usr/local/bin/bloodtorrent")
+    cands.push("/usr/bin/bloodtorrent")
     cands.push("/opt/homebrew/bin/bloodtorrent")
 
     let bin = ""

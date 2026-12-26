@@ -109,6 +109,15 @@ pub fn opener() -> str {
     if std.os.target() is .Linux { "/usr/bin/xdg-open" } else { "/usr/bin/open" }
 }
 
+/// The installed Linux desktop app: per-user, then system-wide (.deb). Empty when there is none.
+pub fn desktop_app(home: str) -> str needs { std.sys.Fs } {
+    let cands = ["$home/.local/bin/bloodtorrent-gui", "/usr/local/bin/bloodtorrent-gui", "/usr/bin/bloodtorrent-gui"]
+    for i in 0u64..cands.len() {
+        if std.sys.Fs.exists(cands[i]) ?? false { return cands[i].clone() }
+    }
+    ""
+}
+
 /// Peak resident set size in bytes (macOS reports bytes directly, Linux reports KiB).
 pub fn peak_rss_bytes() -> u64 needs { OsExt } {
     let ru = Rusage {}

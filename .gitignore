@@ -11,3 +11,5 @@ app/.blood/
 /bloodtorrent-gui
 .wrangler/
 site/launch.mp4
+/.build/
+/dist/

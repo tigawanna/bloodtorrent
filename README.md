@@ -1,28 +1,29 @@
 <p align="center">
-  <a href="https://bloodtorrent.com/launch.mp4">
-    <img src="docs/preview.webp" alt="BloodTorrent launch film preview" width="100%" />
-  </a>
+  <img src="docs/linux.png" alt="BloodTorrent running on Linux" width="820" />
 </p>
 
 <p align="center">
-  <strong>BloodTorrent</strong> &middot; <a href="https://bloodtorrent.com">bloodtorrent.com</a> &middot; <a href="https://bloodtorrent.com/launch.mp4">Watch full 36s film with audio (1080p60)</a>
+  <strong>BloodTorrent for Linux</strong> &middot; <a href="https://github.com/tigawanna/bloodtorrent/releases/latest">Download</a> &middot; <a href="https://github.com/Illyism/bloodtorrent">Original macOS version</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Illyism/bloodtorrent/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-1f1f27?style=flat-square" alt="Release v0.2.0" /></a>
+  <a href="https://github.com/tigawanna/bloodtorrent/actions/workflows/linux.yml"><img src="https://github.com/tigawanna/bloodtorrent/actions/workflows/linux.yml/badge.svg?branch=linux" alt="Linux build status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1f1f27?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/engine-1.7%20MB%20Blood-e5283b?style=flat-square" alt="1.7 MB Blood engine" />
-  <img src="https://img.shields.io/badge/idle%20ports-0-30c888?style=flat-square" alt="0 open ports at idle" />
 </p>
 
-Native BitTorrent engine, instant video/audio streamer, CastV2 TV player, TUI, CLI, single-tool MCP server, and pure-Blood Metal GPU macOS app written from scratch in [Blood](https://blood-lang.org).
+> [!NOTE]
+> This is a fork of [Illyism/bloodtorrent](https://github.com/Illyism/bloodtorrent) that adds Linux support. **On a Mac, use [the original](https://github.com/Illyism/bloodtorrent).** This fork doesn't build or test the macOS app.
 
-- **1.7 MB engine / 5.2 MB Metal `.app`:** zero Swift, zero Electron/WebView, zero third-party Blood packages.
+Native BitTorrent engine, instant video/audio streamer, CastV2 TV player, TUI, CLI, single-tool MCP server, and GPU-drawn desktop app written from scratch in [Blood](https://blood-lang.org).
+
+- **2.2 MB engine and 2.2 MB desktop app**, plus the 9 MB wgpu library: zero Electron/WebView, zero third-party Blood packages.
 - **Zero open ports at idle:** owner-only `0600` Unix socket; BitTorrent, local stream, and LAN Cast ports bind on demand and close on stop.
-- **Stream or download anything:** sequential streaming into IINA/VLC, native CastV2 to Chromecast & Samsung TVs (10-bit HEVC HLS, WebVTT subs, lossless FLAC), plus automatic handling for audio albums, books, comics, and archives.
+- **Stream or download anything:** sequential streaming into VLC or mpv, native CastV2 to Chromecast & Samsung TVs (10-bit HEVC HLS, WebVTT subs, lossless FLAC), plus automatic handling for audio albums, books, comics, and archives.
 - **CLI, TUI & 1-tool MCP:** interactive 24-bit TUI (`bt`), scriptable CLI, and one unified `bloodtorrent` MCP tool (`16` actions).
 
-## Benchmarks (M5 Max)
+## Benchmarks (macOS, M5 Max)
+
+Measured by the original project on macOS. They have not been repeated on Linux.
 
 512 MiB x 4 seeders, 3-run medians against the same local C `mmap` BEP 3/6/10 seeder, SHA-256 verified (wire throughput excluding Transmission's 10s idle rechoke):
 
@@ -35,39 +36,47 @@ Native BitTorrent engine, instant video/audio streamer, CastV2 TV player, TUI, C
 
 Single seeder (`128 MiB`): **`1,019 MiB/s`** (`126 ms`) vs Rust `360`, aria2 `178`, Transmission `42`. Live MP4 stream (`moov` at end): **`127 ms`** to first frame, **`1%` CPU**, **`9 MiB` RSS**.
 
-## Install (macOS Apple Silicon)
+## Install
 
-Requires [Blood](https://blood-lang.org) `v0.0.23+` and Xcode CLI tools (`ffmpeg` optional for MKV/HEVC casting and subtitles):
+For 64-bit Intel/AMD PCs with glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13. This installs into `~/.local`, without `sudo`:
 
 ```bash
-git clone https://github.com/Illyism/bloodtorrent.git
-cd bloodtorrent && ./macos/build-app.sh
+curl -fsSL https://raw.githubusercontent.com/tigawanna/bloodtorrent/linux/linux/install.sh | sh
 ```
 
-Installs `/Applications/BloodTorrent.app` and `~/.local/bin/bloodtorrent` (`bt` alias).
-
-## Install (Linux)
-
-Requires [Blood](https://blood-lang.org) `v0.0.23` and Clang 16+ (`ffmpeg` optional, as above). Casting uses the system's OpenSSL library.
+Or download `bloodtorrent-linux-amd64.deb` from the [latest release](https://github.com/tigawanna/bloodtorrent/releases/latest) and install it for everyone on the computer:
 
 ```bash
+sudo apt install ./bloodtorrent-linux-amd64.deb
+```
+
+Either way you get BloodTorrent in the app menu, and `bloodtorrent` (or `bt`) in the terminal.
+
+- The desktop app needs a Vulkan driver. The file picker needs `zenity` or `kdialog`.
+- Streams open in VLC or mpv, or in your browser if neither is installed.
+- `ffmpeg` is optional, for casting MKV/HEVC files and for subtitles.
+- Casting has only been tested against a simulated Chromecast so far. Reports from real TVs are welcome.
+
+## Build from source
+
+`linux/setup.sh` downloads [Blood](https://blood-lang.org) 0.0.23 and [wgpu-native](https://github.com/gfx-rs/wgpu-native) 29, and checks both against pinned checksums. The rest comes from your distribution. On Ubuntu:
+
+```bash
+sudo apt install clang lld libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+git clone https://github.com/tigawanna/bloodtorrent.git --branch linux
+cd bloodtorrent
+./linux/setup.sh
 ./linux/build-app.sh
 ```
 
-Installs `~/.local/bin/bloodtorrent` (`bt` alias). It also builds the desktop app and adds a menu entry if you have:
-
-- [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked into `~/.local/wgpu-native`, and a Vulkan driver
-- development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig
-- `zenity` or `kdialog` for the file picker
-
-`./linux/build-app.sh --cli` skips the desktop app. Streams open in VLC or mpv, or in your browser if neither is installed.
+`build-app.sh` installs into `~/.local`. Add `--cli` to leave out the desktop app.
 
 ## Usage
 
 ```bash
 bt                                             # Interactive TUI
-bt app                                         # Open Metal macOS app
-bt stream "magnet:?xt=urn:btih:..."            # Stream in IINA/VLC
+bt app                                         # Open the desktop app
+bt stream "magnet:?xt=urn:btih:..."            # Stream in VLC or mpv
 bt stream "magnet:..." --cast "Living Room"    # Cast to TV
 bt add "magnet:?xt=urn:btih:..."               # Download video, audio, books, comics, files
 bt cast ~/Movies/movie.mkv --device "TV"       # Cast local video or FLAC
@@ -79,6 +88,20 @@ MCP config:
 ```json
 { "mcpServers": { "bloodtorrent": { "command": "bloodtorrent", "args": ["mcp"] } } }
 ```
+
+## Branches and releases
+
+- `linux` is this fork's main branch. Every push [builds, installs and starts the app](.github/workflows/linux.yml), and keeps the packages for 14 days on the workflow run.
+- `main` is an untouched copy of the original project. To bring in its changes, update `main` and merge it into `linux`.
+
+To publish a release, tag a commit on `linux`:
+
+```bash
+git tag linux-v0.2.0
+git push origin linux-v0.2.0
+```
+
+A tag with a suffix, such as `linux-v0.3.0-beta.1`, becomes a pre-release.
 
 ## License
 

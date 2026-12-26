@@ -1,0 +1,118 @@
+# Builds BloodTorrent for Linux from the `linux` branch.
+#
+# Every push to `linux` builds, installs and starts the app, and keeps the packages for 14 days
+# as an artifact of the run. To publish a GitHub release that linux/install.sh installs from:
+#   git tag linux-v0.2.0 && git push origin linux-v0.2.0     (the commit must be on linux)
+# or run this workflow by hand from the Actions tab with `linux` selected and a tag filled in.
+#
+# `main` only follows https://github.com/Illyism/bloodtorrent and never builds here.
+name: Linux
+
+on:
+  push:
+    branches: [linux]
+    tags: ["linux-v*"]
+  pull_request:
+    branches: [linux]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish, for example linux-v0.2.0 (created if missing). Empty: build only"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && !inputs.tag }}
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+jobs:
+  build:
+    name: Build (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Work out the version
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "VERSION=0.0.0-dev.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if ! [[ "$RELEASE_TAG" =~ ^linux-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag must look like linux-v0.2.0, got $RELEASE_TAG"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/linux; then
+            echo "::error::$GITHUB_SHA is not on the linux branch."
+            exit 1
+          fi
+          echo "VERSION=${RELEASE_TAG#linux-v}" >> "$GITHUB_ENV"
+
+      - name: Install build and test packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld libwayland-dev libxcb1-dev libxkbcommon-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            mesa-vulkan-drivers xvfb xauth desktop-file-utils
+
+      - name: Install Blood and wgpu-native
+        run: ./linux/setup.sh
+
+      - name: Build
+        run: ./linux/build-app.sh --dist .build
+
+      - name: Package
+        run: |
+          desktop-file-validate linux/bloodtorrent.desktop
+          ./linux/package.sh .build "$VERSION" dist
+
+      - name: Install the .deb and start the app
+        run: |
+          sudo apt-get install -y --no-install-recommends ./dist/bloodtorrent-linux-amd64.deb
+          ./linux/smoke-test.sh
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-amd64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: github.event_name != 'pull_request' && (inputs.tag || github.ref_type == 'tag')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-amd64
+          path: dist
+
+      - name: Publish
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          kind=--latest
+          case "$RELEASE_TAG" in *-v*-*) kind=--prerelease ;; esac
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" "$kind" --generate-notes \
+              --title "BloodTorrent for Linux ${RELEASE_TAG#linux-v}"
+          fi

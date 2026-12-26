@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=BloodTorrent
+Comment=Stream and download torrents
+Exec=bloodtorrent-gui
+Icon=bloodtorrent
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+Keywords=torrent;magnet;stream;chromecast;
+StartupWMClass=Bloodtorrent-gui

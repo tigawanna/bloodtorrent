@@ -396,8 +396,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty,
                 return 0u8
             }
             let home = std.sys.Env.var("HOME") ?? ""
-            let gui = "$home/.local/bin/bloodtorrent-gui"
-            if (std.sys.Fs.exists(gui) ?? false) {
+            let gui = torr.sys.desktop_app(home)
+            if !gui.is_empty() {
                 let cmd = std.sys.Command {
                     program: gui, args: [], cwd: "",
                     stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, timeout_ns: 0u64,

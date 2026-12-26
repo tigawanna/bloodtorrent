@@ -523,8 +523,8 @@ priv fn handle_keys(api_bind: str, mut st: TuiState, keys: [u8]) needs { std.sys
     } else if b0 == 'g' || b0 == 'w' {
         let launched = if std.os.target() is .Linux {
             let home = std.sys.Env.var("HOME") ?? ""
-            let gui = "$home/.local/bin/bloodtorrent-gui"
-            (std.sys.Fs.exists(gui) ?? false) && torr.http.spawn_detached(gui, [])
+            let gui = torr.sys.desktop_app(home)
+            !gui.is_empty() && torr.http.spawn_detached(gui, [])
         } else {
             torr.http.spawn_detached("/usr/bin/open", ["-a", "/Applications/BloodTorrent.app"])
         }
