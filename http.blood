@@ -803,7 +803,7 @@ priv fn serve_remux(
 }
 
 /// Launch a local media player (IINA, VLC, mpv, or browser) with zero shell invocation.
-priv fn spawn_detached(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+pub fn spawn_detached(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
     let cmd = std.sys.Command {
         program: program.clone(),
         args: args.clone(),
@@ -831,9 +831,24 @@ priv fn spawn_detached(program: str, args: Vec<str>) -> bool needs { std.sys.Pro
     }
 }
 
+/// Find a player installed as a distro package, Snap or system-wide Flatpak.
+priv fn launch_linux_player(player: str, url: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let flatpak = if player == "vlc" { "org.videolan.VLC" } else if player == "mpv" { "io.mpv.Mpv" } else { return false }
+    let cands = ["/usr/local/bin/$player", "/usr/bin/$player", "/snap/bin/$player", "/var/lib/flatpak/exports/bin/$flatpak"]
+    for i in 0u64..cands.len() {
+        if (std.sys.Fs.exists(cands[i]) ?? false) {
+            return spawn_detached(cands[i], [url.clone()])
+        }
+    }
+    false
+}
+
 priv fn launch_one_player(player: str, url: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     if player == "browser" {
-        return spawn_detached("/usr/bin/open", [url.clone()])
+        return spawn_detached(torr.sys.opener(), [url.clone()])
+    }
+    if std.os.target() is .Linux {
+        return launch_linux_player(player, url)
     }
     let (app_path, bin_name) = if player == "iina" {
         ("/Applications/IINA.app", "iina")
@@ -858,6 +873,16 @@ priv fn launch_one_player(player: str, url: str) -> bool needs { std.sys.Fs, std
 }
 
 priv fn open_in_system_or_finder(file_path: str, folder_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .Linux {
+        // xdg-open can stay in the foreground until the app it starts exits, so never wait for it.
+        if !file_path.is_empty() && (std.sys.Fs.exists(file_path) ?? false) && spawn_detached(torr.sys.opener(), [file_path.clone()]) {
+            return .Some("system")
+        }
+        if !folder_path.is_empty() && (std.sys.Fs.exists(folder_path) ?? false) && spawn_detached(torr.sys.opener(), [folder_path.clone()]) {
+            return .Some("finder")
+        }
+        return .None
+    }
     if !file_path.is_empty() && (std.sys.Fs.exists(file_path) ?? false) {
         let cmd = std.sys.Command {
             program: "/usr/bin/open",

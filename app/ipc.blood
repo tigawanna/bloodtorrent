@@ -15,6 +15,8 @@ pub shareable extern service IpcBridge {
 /// Main-thread-only macOS AppKit bridge (NSOpenPanel & NSPasteboard).
 pub extern service MacUiBridge {
     fn pick_media_file(mut out_buf: [u8]) -> u64 = "pick_media_file"
+    fn pick_media_start() -> i32 = "pick_media_start"
+    fn pick_media_finish(fd: i32, mut out_buf: [u8]) -> u64 = "pick_media_finish"
     fn read_clipboard_native(mut out_buf: [u8]) -> u64 = "read_clipboard_native"
 }
 
@@ -266,7 +268,7 @@ pub fn read_clipboard() -> str needs { MacUiBridge } {
 pub fn open_path(path: str) needs { std.sys.Process } {
     if path.is_empty() { return }
     let cmd = std.sys.Command {
-        program: "/usr/bin/open",
+        program: if std.os.target() is .Linux { "/usr/bin/xdg-open" } else { "/usr/bin/open" },
         args: [path.clone()],
         cwd: "",
         stdout: std.sys.Stream.Null,
@@ -283,6 +285,26 @@ pub fn open_path(path: str) needs { std.sys.Process } {
             .Err(e) => { let std.sys.IoDetachError { child: c2, error: _ } = move e; std.sys.IoChild.abort(move c2) },
         }
     }
+}
+
+/// Linux: open the file dialog without blocking. Returns an fd to watch, or -1 if unavailable.
+pub fn pick_file_start() -> i32 needs { MacUiBridge } {
+    MacUiBridge.pick_media_start()
+}
+
+/// Linux: collect the chosen path once the dialog's fd is ready ("" if cancelled).
+pub fn pick_file_finish(fd: i32) -> str needs { MacUiBridge } {
+    let buf: Vec<u8> = Vec.with_capacity(4096u64)
+    for _ in 0u64..4096u64 { buf.push(0u8) }
+    let n = MacUiBridge.pick_media_finish(fd, mut buf)
+    if n == 0u64 { return "" }
+    let raw: [u8] = buf
+    slice_to_str(raw[0..n])
+}
+
+/// What the interface calls the computer it runs on.
+pub fn this_computer() -> str {
+    if std.os.target() is .Linux { "This computer" } else { "This Mac" }
 }
 
 pub fn pick_file() -> str needs { MacUiBridge } {

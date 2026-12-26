@@ -328,7 +328,7 @@ priv fn render_frame(st: TuiState, cols: u64, rows: u64) -> str {
 }
 
 /// Launch the interactive native Blood TUI connected to the running daemon over Unix socket (`0` TCP ports!).
-pub fn run_tui(api_bind: str) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Net, std.sys.Process, std.os.Libc, torr.sys.OsExt } {
+pub fn run_tui(api_bind: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Net, std.sys.Process, std.os.Libc, torr.sys.OsExt } {
     let stdin_fd = std.os.from_raw(0i32)
     let raw_mode_opt: Option<std.sys.TtyMode> = try {
         Option<std.sys.TtyMode>.Some(std.sys.Tty.raw_mode(stdin_fd)?)
@@ -413,7 +413,7 @@ pub fn run_tui(api_bind: str) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.
     0u8
 }
 
-priv fn handle_keys(api_bind: str, mut st: TuiState, keys: [u8]) needs { std.sys.Env, std.sys.Net, std.sys.Process, std.os.Libc, torr.sys.OsExt } {
+priv fn handle_keys(api_bind: str, mut st: TuiState, keys: [u8]) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.os.Libc, torr.sys.OsExt } {
     let b0 = keys[0]
     if b0 == 3u8 {
         // Ctrl-C always exits cleanly
@@ -521,21 +521,14 @@ priv fn handle_keys(api_bind: str, mut st: TuiState, keys: [u8]) needs { std.sys
         st.status_msg = "Refreshed transfers and LAN TVs"
         refresh_state(api_bind, mut st, true)
     } else if b0 == 'g' || b0 == 'w' {
-        let cmd = std.sys.Command {
-            program: "/usr/bin/open", args: ["-a", "/Applications/BloodTorrent.app"], cwd: "",
-            stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, timeout_ns: 0u64,
+        let launched = if std.os.target() is .Linux {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let gui = "$home/.local/bin/bloodtorrent-gui"
+            (std.sys.Fs.exists(gui) ?? false) && torr.http.spawn_detached(gui, [])
+        } else {
+            torr.http.spawn_detached("/usr/bin/open", ["-a", "/Applications/BloodTorrent.app"])
         }
-        let opts = std.sys.SpawnOptions {
-            stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null,
-            own_group: true, reset_sigpipe: true, detached: true,
-        }
-        if try { Option<std.sys.IoChild>.Some(std.sys.spawn_io(cmd, opts)?) } catch { _ => Option<std.sys.IoChild>.None } is .Some(ch) {
-            match std.sys.IoChild.detach(move ch) {
-                .Ok(_) => (),
-                .Err(e) => { let std.sys.IoDetachError { child: c2, error: _ } = move e; std.sys.IoChild.abort(move c2) },
-            }
-        }
-        st.status_msg = "Launched native BloodTorrent.app"
+        st.status_msg = if launched { "Launched BloodTorrent desktop app" } else { "BloodTorrent desktop app is not installed" }
     } else if b0 == ' ' && st.cast_active {
         let act = if st.cast_state == "PAUSED" { "resume" } else { "pause" }
         let _ = torr.http_api_call(api_bind, "POST", "/api/v1/cast/control", .Some("{\"action\":\"$act\"}"))

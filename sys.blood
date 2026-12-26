@@ -62,7 +62,7 @@ pub fn unix_connect_path(path: str) -> i32 needs { OsExt } {
     OsExt.unix_connect(raw)
 }
 
-/// Passive mDNS discovery of Chromecast devices on LAN via macOS mDNSResponder (zero Cast traffic!).
+/// Passive mDNS discovery of Chromecast devices on LAN via mDNS (zero Cast traffic!).
 pub fn discover_cast_devices_json(timeout_ms: i32) -> str needs { OsExt } {
     let out = std.bytes.Bytes.zeroed(16384u64)
     let n = OsExt.cast_discover_json(mut out.slice_mut(0u64, 16384u64), timeout_ms)
@@ -89,7 +89,7 @@ pub fn local_ipv4_for(peer_ip: str) -> Option<str> needs { OsExt } {
     .Some(std.text.from_utf8_lossy(out.view_range(0u64, n.to_u64())))
 }
 
-/// Open a native macOS Network.framework TLS connection to `host:port` (accepting LAN device self-signed certs).
+/// Open a TLS connection to `host:port` via Network.framework or OpenSSL (accepting LAN device self-signed certs).
 pub fn cast_tls_open(host: str, port: u16, timeout_ms: i32) -> i32 needs { OsExt } {
     let raw: [u8] = host
     OsExt.cast_tls_connect(raw, port, timeout_ms)
@@ -104,11 +104,17 @@ pub fn cpu_secs() -> f64 needs { OsExt } {
     u + s
 }
 
-/// Peak resident set size in bytes (macOS reports bytes directly).
+/// Program that opens a file, folder or URL with the desktop's default app.
+pub fn opener() -> str {
+    if std.os.target() is .Linux { "/usr/bin/xdg-open" } else { "/usr/bin/open" }
+}
+
+/// Peak resident set size in bytes (macOS reports bytes directly, Linux reports KiB).
 pub fn peak_rss_bytes() -> u64 needs { OsExt } {
     let ru = Rusage {}
     let _ = OsExt.getrusage(0i32, mut ru)
-    if ru.ru_maxrss > 0i64 { ru.ru_maxrss.to_u64() } else { 0u64 }
+    let unit: u64 = if std.os.target() is .Linux { 1024u64 } else { 1u64 }
+    if ru.ru_maxrss > 0i64 { ru.ru_maxrss.to_u64() * unit } else { 0u64 }
 }
 
 /// Truncate or extend an open file descriptor to `length` bytes.
@@ -120,6 +126,8 @@ pub fn ftruncate_fd(fd: i32, length: u64) -> bool needs { OsExt } {
 pub fn tune_tcp_socket(raw_fd: i32, rcvbuf: i32, sndbuf: i32) needs { std.os.Libc } {
     let one = std.os.SockOpt { value: 1i32 }
     let _ = try { std.os.Libc.setsockopt(raw_fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, one, 4u32)?; 0i32 } catch { _ => 0i32 }
+    // A fixed buffer size turns off Linux's TCP autotuning, which grows past these values by itself.
+    if std.os.target() is .Linux { return }
     if rcvbuf > 0i32 {
         let opt = std.os.SockOpt { value: rcvbuf }
         let _ = try { std.os.Libc.setsockopt(raw_fd, std.os.SOL_SOCKET, std.os.SO_RCVBUF, opt, 4u32)?; 0i32 } catch { _ => 0i32 }
@@ -132,6 +140,7 @@ pub fn tune_tcp_socket(raw_fd: i32, rcvbuf: i32, sndbuf: i32) needs { std.os.Lib
 
 /// Hint macOS kernel sequential read-ahead on an open file descriptor (`F_RDAHEAD = 45`).
 pub fn enable_rdahead(raw_fd: i32) needs { std.os.Libc } {
+    if std.os.target() is .Linux { return } // Linux detects sequential reads without a hint
     let _ = try { std.os.Libc.fcntl(raw_fd, 45i32, 1i32)?; 0i32 } catch { _ => 0i32 }
 }
 

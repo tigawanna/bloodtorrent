@@ -110,6 +110,8 @@ pub struct AppState {
     pub input_field: ui.TextField
     pub show_output_menu: bool
     pub scanning_tvs: bool
+    pub linux_clip: str          // clipboard text read from the window just before PasteAndWatch
+    pub picker_fd: i32           // open Linux file dialog, -1 = none
     pub user_picked_output: bool
     pub target_ip: str           // empty = This Mac
     pub target_name: str
@@ -154,6 +156,7 @@ pub enum Msg {
     FieldEdit { change: ui.FieldChange }
     PasteAndWatch
     OpenFilePicker
+    FilePicked
     WatchInput
     WatchTransfer { hash: str, content_kind: str }
     OpenTransferFolder { path: str }
@@ -398,7 +401,7 @@ priv fn exec_play_target(
                         let raw: [u8] = body
                         let pl = try { std.json.Cursor.new(raw).field("player")?.as_str()? } catch { _ => "" }
                         let ok_msg = if pl == "finder" {
-                            "Opened folder in Finder"
+                            if std.os.target() is .Linux { "Opened folder" } else { "Opened folder in Finder" }
                         } else if pl == "system" {
                             "Opening in default app..."
                         } else if content_kind == "audio" {
@@ -416,11 +419,11 @@ priv fn exec_play_target(
         } else if file_opt is .Some(fp) {
             torr_app.ipc.open_path(fp)
             let ok_msg = if content_kind == "book" || content_kind == "comic" {
-                "Opening on this Mac..."
+                "Opening..."
             } else if content_kind == "files" {
-                "Opened in Finder"
+                if std.os.target() is .Linux { "Opened in file manager" } else { "Opened in Finder" }
             } else {
-                "Opening on this Mac..."
+                "Opening..."
             }
             emit_event(events, wake_w, WorkerEvent.ActionDone { msg: move ok_msg, is_err: false })
         }
@@ -885,7 +888,7 @@ priv fn handle_msg(
         .SelectMac => {
             st.user_picked_output = true
             st.target_ip = ""
-            st.target_name = "This Mac"
+            st.target_name = torr_app.ipc.this_computer()
             st.target_port = 0u64
             st.target_busy = false
             st.target_status = ""
@@ -911,7 +914,7 @@ priv fn handle_msg(
             let _ = st.input_field.apply_change(change)
         },
         .PasteAndWatch => {
-            let clip = torr_app.ipc.read_clipboard()
+            let clip = if std.os.target() is .Linux { st.linux_clip.clone() } else { torr_app.ipc.read_clipboard() }
             if clip.is_empty() {
                 set_toast(mut st, "Your clipboard is empty", true)
             } else if clip.starts_with("magnet:") || clip.ends_with(".torrent") || clip.starts_with("/") {
@@ -922,8 +925,22 @@ priv fn handle_msg(
             }
         },
         .OpenFilePicker => {
-            let chosen = torr_app.ipc.pick_file()
-            if !chosen.is_empty() { launch_source_async(mut st, tx, chosen) }
+            if std.os.target() is .Linux {
+                if st.picker_fd < 0i32 {
+                    st.picker_fd = torr_app.ipc.pick_file_start()
+                    if st.picker_fd < 0i32 { set_toast(mut st, "Install zenity to choose files", true) }
+                }
+            } else {
+                let chosen = torr_app.ipc.pick_file()
+                if !chosen.is_empty() { launch_source_async(mut st, tx, chosen) }
+            }
+        },
+        .FilePicked => {
+            if st.picker_fd >= 0i32 {
+                let chosen = torr_app.ipc.pick_file_finish(st.picker_fd)
+                st.picker_fd = -1i32
+                if !chosen.is_empty() { launch_source_async(mut st, tx, chosen) }
+            }
         },
         .WatchInput => {
             let s = st.input_field.value.clone()
@@ -1075,14 +1092,34 @@ priv fn draw_logo_mark(mut v: ui.View<Msg>, key: str, sz: f32) {
 }
 
 priv fn draw_app_icon(mut v: ui.View<Msg>, key: str, sz: f32) {
+    if std.os.target() is .Linux {
+        draw_logo_mark(mut v, key, sz)
+        return
+    }
     v.icon(key, "/Applications/BloodTorrent.app", ui.Size { w: sz, h: sz }, ui.IconSpec {
         kind: ui.IconKind.File,
         tint: ui.IconTint.Native {},
     })
 }
 
+/// The Linux UI library draws icons as font glyphs and shows a dot for SF Symbols it does not know.
+priv fn icon_symbol(sym: str) -> str {
+    if !(std.os.target() is .Linux) { return sym.clone() }
+    match sym {
+        "tv" | "tv.fill" | "laptopcomputer" => "▭",
+        "film" => "▶",
+        "music.note" => "♪",
+        "book.closed" => "▤",
+        "photo.stack" => "▦",
+        "doc.zipper" => "▣",
+        "tray.full" => "☰",
+        "doc.on.clipboard" => "▢",
+        _ => sym.clone(),
+    }
+}
+
 priv fn draw_icon(mut v: ui.View<Msg>, key: str, sym: str, pt: f32, col: ui.Color) {
-    v.icon(key, sym, ui.Size { w: pt + 2.0, h: pt + 2.0 }, ui.IconSpec {
+    v.icon(key, icon_symbol(sym), ui.Size { w: pt + 2.0, h: pt + 2.0 }, ui.IconSpec {
         pt_size: pt,
         weight: 1u8,
         tint: ui.IconTint.Color { color: col },
@@ -1320,7 +1357,7 @@ priv fn draw_app(st: AppState, mut v: ui.View<Msg>) {
 
     let is_tv = !st.target_ip.is_empty()
     let is_busy = !st.busy_action.is_empty()
-    let out_label = if is_tv { st.target_name } else { "This Mac" }
+    let out_label = if is_tv { st.target_name } else { torr_app.ipc.this_computer() }
     let watch_lbl = if st.transfers.is_empty() { "Downloads" } else { "Downloads (${st.transfers.len()})" }
     let lib_lbl = if st.library.is_empty() { "Library" } else { "Library (${st.library.len()})" }
 
@@ -1367,7 +1404,7 @@ priv fn draw_app(st: AppState, mut v: ui.View<Msg>) {
                         draw_app_icon(mut v, "hero-logo", 68.0)
                         v.col("hero-copy", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }, { mut v =>
                             v.text("h-t", "Drop a magnet. Stream or download.", st_hero_h1)
-                            v.text("h-s", "Movies and music stream instantly on your Mac or TV. Books, comics, and files save straight to your library.", st_hero_sub)
+                            v.text("h-s", "Movies and music stream instantly on your computer or TV. Books, comics, and files save straight to your library.", st_hero_sub)
                         })
 
                         v.row("hero-bar", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }, { mut v =>
@@ -1419,7 +1456,7 @@ priv fn draw_app(st: AppState, mut v: ui.View<Msg>) {
                                 v.row("dp-mac", ui.Box { style: if !is_tv { st_dev_on } else { st_dev_off }, w: .Fill, h: .Hug, align: .Center, gap: 9.0 }, { mut v =>
                                     draw_icon(mut v, "dpm-i", "laptopcomputer", 15.0, if !is_tv { c_crimson_hi() } else { c_sub() })
                                     v.col("dpm-c", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, { mut v =>
-                                        v.text("dpm-n", "This Mac", st_label)
+                                        v.text("dpm-n", torr_app.ipc.this_computer(), st_label)
                                         v.text("dpm-s", "Play locally", if !is_tv { st_sel_sub } else { st_muted_txt })
                                     })
                                 })
@@ -1731,8 +1768,8 @@ priv fn draw_app(st: AppState, mut v: ui.View<Msg>) {
                                 v.row("tp-ml", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 9.0 }, { mut v =>
                                     draw_icon(mut v, "tp-mi", "laptopcomputer", 14.0, if !is_tv { c_crimson_hi() } else { c_sub() })
                                     v.col("tp-mc", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, { mut v =>
-                                        v.text("tp-mn", "This Mac", st_label)
-                                        v.text("tp-ms", "Local player (IINA / VLC)", if !is_tv { st_sel_sub } else { st_muted_txt })
+                                        v.text("tp-mn", torr_app.ipc.this_computer(), st_label)
+                                        v.text("tp-ms", if std.os.target() is .Linux { "Local player (VLC / mpv)" } else { "Local player (IINA / VLC)" }, if !is_tv { st_sel_sub } else { st_muted_txt })
                                     })
                                 })
                                 if !is_tv { draw_icon(mut v, "tp-mck", "checkmark", 12.0, c_crimson_hi()) }
@@ -1811,9 +1848,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock,
         input_field: ui.TextField {},
         show_output_menu: false,
         scanning_tvs: true,
+        linux_clip: "",
+        picker_fd: -1i32,
         user_picked_output: false,
         target_ip: "",
-        target_name: "This Mac",
+        target_name: torr_app.ipc.this_computer(),
         target_port: 0u64,
         target_busy: false,
         target_status: "",
@@ -1887,6 +1926,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock,
                 if wake_r >= 0i32 {
                     r.sh.fd(wake_r, Msg.WorkerReady)
                 }
+                if st.picker_fd >= 0i32 {
+                    r.sh.fd(st.picker_fd, Msg.FilePicked)
+                }
                 r.sh.every("ui-tick", std.time.millis(1000i64), Msg.UiTick)
                 if st.pending_seek_secs.is_some() {
                     r.sh.every("seek-deb", std.time.millis(140i64), Msg.SeekDebounce)
@@ -1920,6 +1962,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock,
                             pump = r.after_draw()
                         }
                         .On { slot, msg } => {
+                            if std.os.target() is .Linux && msg is .PasteAndWatch {
+                                let clip = ""
+                                let _ = r.with_window(ui.app.MAIN, { mut w => clip = w.clipboard_read() ?? "" })
+                                st.linux_clip = clip.trim()
+                            }
                             let sink = r.begin_on_any(slot)
                             handle_msg(mut st, move msg, job_tx, events, wake_r)
                             pump = r.end_on_any(slot, move sink)

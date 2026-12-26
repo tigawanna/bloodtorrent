@@ -271,7 +271,7 @@ priv fn flag_val(args: [str], start: u64, flag: str) -> Option<str> {
 priv fn print_help() needs { std.sys.Stdio } {
     let h = "BloodTorrent 0.2.0 (Blood engine) - BitTorrent streamer & native Chromecast player\n\n"
     let _ = try { std.sys.Stdio.write_out(h)?; true } catch { _ => false }
-    let body = "Usage: bloodtorrent|bt [--config FILE] [COMMAND]\n\nCommands:\n  (no command)          Launch interactive terminal UI (TUI)\n  tui                   Launch interactive terminal UI\n  app                   Launch native BloodTorrent Metal GPU desktop app\n  stream <source>       Stream magnet/.torrent immediately [--cast TV] [--no-open]\n  cast <target|cmd>     Native Chromecast: devices, <file|torrent>, status, pause, resume, seek, volume, sub, stop\n  add <source>          Add magnet, info hash, or .torrent [--paused] [--private]\n  list | ls             List transfers [--json]\n  status <id>           Inspect one transfer and its files [--json]\n  pause | resume <id>   Pause or resume a transfer\n  recheck <id>          Re-verify torrent pieces on disk\n  remove | rm <id>      Remove a transfer [--delete-files]\n  catalog               Browse downloaded library [--json]\n  config show|path|set  View or edit config.toml\n  diagnose              Live speed, peer, CPU, RAM, and disk diagnostics [--json]\n  daemon                Start (0 open ports via Unix socket), inspect (--status), or stop (--stop); --http opts into local web\n  mcp                   Run MCP server over stdio\n"
+    let body = "Usage: bloodtorrent|bt [--config FILE] [COMMAND]\n\nCommands:\n  (no command)          Launch interactive terminal UI (TUI)\n  tui                   Launch interactive terminal UI\n  app                   Launch native BloodTorrent GPU desktop app\n  stream <source>       Stream magnet/.torrent immediately [--cast TV] [--no-open]\n  cast <target|cmd>     Native Chromecast: devices, <file|torrent>, status, pause, resume, seek, volume, sub, stop\n  add <source>          Add magnet, info hash, or .torrent [--paused] [--private]\n  list | ls             List transfers [--json]\n  status <id>           Inspect one transfer and its files [--json]\n  pause | resume <id>   Pause or resume a transfer\n  recheck <id>          Re-verify torrent pieces on disk\n  remove | rm <id>      Remove a transfer [--delete-files]\n  catalog               Browse downloaded library [--json]\n  config show|path|set  View or edit config.toml\n  diagnose              Live speed, peer, CPU, RAM, and disk diagnostics [--json]\n  daemon                Start (0 open ports via Unix socket), inspect (--status), or stop (--stop); --http opts into local web\n  mcp                   Run MCP server over stdio\n"
     let _ = try { std.sys.Stdio.write_out(body)?; true } catch { _ => false }
 }
 
@@ -414,7 +414,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty,
                 }
                 return 0u8
             }
-            std.sys.Stdio.eprintln("BloodTorrent.app not found; run `bt` for TUI")
+            std.sys.Stdio.eprintln("BloodTorrent desktop app not found; run `bt` for TUI")
             return 1u8
         }
 

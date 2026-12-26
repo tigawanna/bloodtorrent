@@ -9,6 +9,8 @@ Package {
         symbols: [
             "unix_connect",
             "pick_media_file",
+            "pick_media_start",
+            "pick_media_finish",
             "wake_pipe_open",
             "wake_pipe_signal",
             "wake_pipe_drain",

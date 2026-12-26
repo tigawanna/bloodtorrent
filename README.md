@@ -46,6 +46,22 @@ cd bloodtorrent && ./macos/build-app.sh
 
 Installs `/Applications/BloodTorrent.app` and `~/.local/bin/bloodtorrent` (`bt` alias).
 
+## Install (Linux)
+
+Requires [Blood](https://blood-lang.org) `v0.0.23` and Clang 16+ (`ffmpeg` optional, as above). Casting uses the system's OpenSSL library.
+
+```bash
+./linux/build-app.sh
+```
+
+Installs `~/.local/bin/bloodtorrent` (`bt` alias). It also builds the desktop app and adds a menu entry if you have:
+
+- [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 unpacked into `~/.local/wgpu-native`, and a Vulkan driver
+- development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig
+- `zenity` or `kdialog` for the file picker
+
+`./linux/build-app.sh --cli` skips the desktop app. Streams open in VLC or mpv, or in your browser if neither is installed.
+
 ## Usage
 
 ```bash

@@ -1,6 +1,13 @@
 // Native macOS Network.framework TLS transport for Google Cast (CastV2),
 // local LAN IPv4 route detection, and POSIX statvfs disk-space probe.
 // Zero third-party dependencies: links only Apple system Network & Security frameworks.
+// The TLS transport and Cast discovery for Linux are in cast_linux.c.
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include "cast_disc.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,12 +23,14 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
+#include <poll.h>
+
+#ifdef __APPLE__
 #include <os/lock.h>
 #include <dispatch/dispatch.h>
 #include <Network/Network.h>
 #include <Security/Security.h>
 #include <dns_sd.h>
-#include <poll.h>
 
 #define MAX_CAST_CONNS 16
 
@@ -223,7 +232,9 @@ void cast_tls_close(int32_t handle) {
     }
 }
 
-// Probe the Mac's exact local LAN IPv4 interface that routes to peer_ip (sends ZERO packets!).
+#endif // __APPLE__
+
+// Probe this machine's exact local LAN IPv4 interface that routes to peer_ip (sends ZERO packets!).
 int32_t cast_local_ipv4_for(const uint8_t *peer_bytes, uint64_t peer_len, uint8_t *out_buf, uint64_t out_cap) {
     if (!peer_bytes || peer_len == 0 || peer_len >= 64 || !out_buf || out_cap < 16) return -1;
     char peer_ip[64];
@@ -334,29 +345,7 @@ int32_t unix_connect(const uint8_t *path_bytes, uint64_t path_len) {
 
 // --- Native macOS mDNSResponder (_googlecast._tcp) passive Cast device discovery ---
 
-#define MAX_CAST_DEVS 16
-
-typedef struct {
-    char instance[160];
-    char domain[96];
-    char host[192];
-    char id[96];
-    char name[128];
-    char model[128];
-    char status[192];
-    char ip[64];
-    uint16_t port;
-    uint32_t if_idx;
-    int busy;
-    int resolved;
-    int got_ip;
-} CastDiscDev;
-
-typedef struct {
-    CastDiscDev devs[MAX_CAST_DEVS];
-    int count;
-} CastDiscCtx;
-
+#ifdef __APPLE__
 static void copy_txt_key(const unsigned char *txt, uint16_t txt_len, const char *key, char *dst, size_t dst_cap) {
     dst[0] = '\0';
     uint8_t vlen = 0;
@@ -458,6 +447,34 @@ static void pump_dnssd(DNSServiceRef ref, int max_ms, int *stop_flag) {
     }
 }
 
+void cast_browse_devices(CastDiscCtx *ctx, int32_t timeout_ms) {
+    DNSServiceRef browse_ref = NULL;
+    if (DNSServiceBrowse(&browse_ref, 0, 0, "_googlecast._tcp", "local.", on_cast_browse, ctx) == kDNSServiceErr_NoError) {
+        int browse_ms = timeout_ms / 2;
+        if (browse_ms < 200) browse_ms = 200;
+        pump_dnssd(browse_ref, browse_ms, NULL);
+        DNSServiceRefDeallocate(browse_ref);
+    }
+
+    for (int i = 0; i < ctx->count; i++) {
+        CastDiscDev *d = &ctx->devs[i];
+        DNSServiceRef res_ref = NULL;
+        if (DNSServiceResolve(&res_ref, 0, d->if_idx, d->instance, "_googlecast._tcp", d->domain, on_cast_resolve, d) == kDNSServiceErr_NoError) {
+            pump_dnssd(res_ref, 300, &d->resolved);
+            DNSServiceRefDeallocate(res_ref);
+        }
+        if (d->resolved && d->host[0]) {
+            DNSServiceRef addr_ref = NULL;
+            if (DNSServiceGetAddrInfo(&addr_ref, 0, d->if_idx, kDNSServiceProtocol_IPv4, d->host, on_cast_addr, d) == kDNSServiceErr_NoError) {
+                pump_dnssd(addr_ref, 300, &d->got_ip);
+                DNSServiceRefDeallocate(addr_ref);
+            }
+        }
+    }
+}
+
+#endif // __APPLE__
+
 static size_t append_json_escaped(char *out, size_t cap, size_t pos, const char *s) {
     if (pos < cap) out[pos++] = '"';
     for (size_t i = 0; s && s[i] && pos + 6 < cap; i++) {
@@ -480,36 +497,14 @@ static size_t append_raw(char *out, size_t cap, size_t pos, const char *s) {
     return pos;
 }
 
-// Discover Cast devices passively via macOS mDNSResponder, writing JSON array into `out_buf`.
+// Discover Cast devices via mDNS, writing JSON array into `out_buf`.
 int32_t cast_discover_json(uint8_t *out_buf, uint64_t out_cap, int32_t timeout_ms) {
     if (!out_buf || out_cap < 32) return -1;
     if (timeout_ms <= 0) timeout_ms = 500;
     CastDiscCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
 
-    DNSServiceRef browse_ref = NULL;
-    if (DNSServiceBrowse(&browse_ref, 0, 0, "_googlecast._tcp", "local.", on_cast_browse, &ctx) == kDNSServiceErr_NoError) {
-        int browse_ms = timeout_ms / 2;
-        if (browse_ms < 200) browse_ms = 200;
-        pump_dnssd(browse_ref, browse_ms, NULL);
-        DNSServiceRefDeallocate(browse_ref);
-    }
-
-    for (int i = 0; i < ctx.count; i++) {
-        CastDiscDev *d = &ctx.devs[i];
-        DNSServiceRef res_ref = NULL;
-        if (DNSServiceResolve(&res_ref, 0, d->if_idx, d->instance, "_googlecast._tcp", d->domain, on_cast_resolve, d) == kDNSServiceErr_NoError) {
-            pump_dnssd(res_ref, 300, &d->resolved);
-            DNSServiceRefDeallocate(res_ref);
-        }
-        if (d->resolved && d->host[0]) {
-            DNSServiceRef addr_ref = NULL;
-            if (DNSServiceGetAddrInfo(&addr_ref, 0, d->if_idx, kDNSServiceProtocol_IPv4, d->host, on_cast_addr, d) == kDNSServiceErr_NoError) {
-                pump_dnssd(addr_ref, 300, &d->got_ip);
-                DNSServiceRefDeallocate(addr_ref);
-            }
-        }
-    }
+    cast_browse_devices(&ctx, timeout_ms);
 
     char *out = (char *)out_buf;
     size_t cap = (size_t)out_cap;

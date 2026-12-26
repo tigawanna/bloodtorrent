@@ -176,16 +176,7 @@ pub fn handle_mcp_inproc(
                 },
                 .None => t.output_folder.clone(),
             }
-            let cmd = std.sys.Command {
-                program: "/usr/bin/open",
-                args: [move target],
-                cwd: "",
-                stdout: std.sys.Stream.Null,
-                stderr: std.sys.Stream.Null,
-                timeout_ns: 4_000_000_000u64,
-            }
-            let _ = try { std.sys.Process.run_status(cmd)?; true } catch { _ => false }
-            true
+            torr.http.spawn_detached(torr.sys.opener(), [move target])
         } else {
             false
         }

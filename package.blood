@@ -20,9 +20,15 @@ Package {
             "cast_kill_pgroup",
             "cast_pid_alive",
         ]
-        macos: Link {
+        common: Link {
             c_sources: ["cast_tls.c"]
+        }
+        macos: Link {
             frameworks: ["Network", "Security"]
+        }
+        linux: Link {
+            c_sources: ["cast_linux.c"]
+            ld_flags: ["-pthread"]
         }
     }
 }

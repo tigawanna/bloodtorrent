@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -11,6 +15,74 @@
 #include <objc/objc.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
+#endif
+
+#ifdef __linux__
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <time.h>
+
+extern char **environ;
+
+// Start `argv` with its stdout on a non-blocking pipe. Returns the read end, or -1.
+static int spawn_reader(char *const argv[], pid_t *pid) {
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0) return -1;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    int rc = posix_spawnp(pid, argv[0], &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (rc != 0) {
+        close(fds[0]);
+        return -1;
+    }
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    return fds[0];
+}
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Read a child's output to the end, close `fd` and reap the child, killing it after `timeout_ms`.
+// Returns the bytes stored, or 0 if the child failed or ran out of time.
+static uint64_t finish_reader(int fd, pid_t pid, uint8_t *out, uint64_t cap, int timeout_ms) {
+    int64_t deadline = mono_ms() + timeout_ms;
+    uint64_t len = 0;
+    int done = 0;
+    while (!done) {
+        uint8_t spill[512];
+        int full = len >= cap;
+        ssize_t n = read(fd, full ? spill : out + len, full ? sizeof(spill) : (size_t)(cap - len));
+        if (n > 0) {
+            if (!full) len += (uint64_t)n;
+        } else if (n == 0) {
+            done = 1;
+        } else if (errno == EAGAIN) {
+            int64_t rem = deadline - mono_ms();
+            struct pollfd p = { .fd = fd, .events = POLLIN };
+            if (rem <= 0 || (poll(&p, 1, (int)rem) < 0 && errno != EINTR)) break;
+        } else if (errno != EINTR) {
+            break;
+        }
+    }
+    close(fd);
+    if (!done) kill(pid, SIGKILL);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return done && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? len : 0;
+}
+
+static pid_t g_picker_pid;
 #endif
 
 int32_t unix_connect(const uint8_t *path_bytes, uint64_t path_len) {
@@ -73,6 +145,38 @@ uint64_t pick_media_file(uint8_t *out_buf, uint64_t out_cap) {
     memcpy(out_buf, cpath, len);
     return (uint64_t)len;
 #else
+    (void)out_buf;
+    (void)out_cap;
+    return 0;
+#endif
+}
+
+// Linux shows the file dialog in a separate process so the window keeps drawing. Returns an fd that
+// becomes readable once the dialog closes, or -1 if no dialog program is installed.
+int32_t pick_media_start(void) {
+#ifdef __linux__
+    char *zenity[] = {
+        "zenity", "--file-selection", "--title=Choose a .torrent or media file",
+        "--file-filter=Torrents and media | *.torrent *.mp4 *.mkv *.webm *.mov *.avi *.m4v *.mp3 *.flac *.m4a *.ogg *.opus *.wav",
+        "--file-filter=All files | *", NULL,
+    };
+    char *kdialog[] = { "kdialog", "--getopenfilename", NULL };
+    int fd = spawn_reader(zenity, &g_picker_pid);
+    if (fd < 0) fd = spawn_reader(kdialog, &g_picker_pid);
+    return fd;
+#else
+    return -1;
+#endif
+}
+
+// Collect the path chosen in the dialog started by pick_media_start (0 if cancelled) and close `fd`.
+uint64_t pick_media_finish(int32_t fd, uint8_t *out_buf, uint64_t out_cap) {
+#ifdef __linux__
+    uint64_t n = finish_reader(fd, g_picker_pid, out_buf, out_cap, 2000);
+    while (n > 0 && out_buf[n - 1] == '\n') n--;
+    return n;
+#else
+    (void)fd;
     (void)out_buf;
     (void)out_cap;
     return 0;
